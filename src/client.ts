@@ -4,6 +4,16 @@ export const BASE_URL_ENV_VAR = "UAT_EMAIL_BASE_URL";
 
 /** Longest single wait the API accepts; longer waits are split into several requests. */
 const MAX_WAIT_REQUEST_SECONDS = 60;
+/** Used when a 429 has no usable `Retry-After`. */
+const DEFAULT_RETRY_AFTER_SECONDS = 5;
+
+interface RequestControl {
+  signal?: AbortSignal;
+  /** Epoch ms. A 429 whose retry would land at or past this throws `DeadlineReached` instead of sleeping. */
+  deadline?: number;
+}
+
+class DeadlineReached extends Error {}
 
 export interface Workspace {
   slug: string;
@@ -159,7 +169,7 @@ export class UatEmail {
   async #request<T>(
     path: string,
     params: Record<string, string> = {},
-    signal?: AbortSignal,
+    { signal, deadline }: RequestControl = {},
   ): Promise<{ status: number; body: T }> {
     const url = new URL(`/api/v1${path}`, this.baseUrl);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
@@ -170,8 +180,10 @@ export class UatEmail {
         signal,
       });
       if (res.status === 429) {
-        const retryAfter = Number(res.headers.get("Retry-After") ?? "5");
-        await sleep(Math.max(1, retryAfter) * 1000, signal);
+        const retryAfter = Number(res.headers.get("Retry-After"));
+        const delayMs = (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : DEFAULT_RETRY_AFTER_SECONDS) * 1000;
+        if (deadline !== undefined && Date.now() + delayMs >= deadline) throw new DeadlineReached();
+        await sleep(delayMs, signal);
         continue;
       }
       const body = (await res.json().catch(() => ({}))) as T & {
@@ -229,18 +241,30 @@ export class UatEmail {
     const deadline = Date.now() + timeoutMs;
     const params = filterParams(filters);
 
+    let throttled = false;
+
     for (;;) {
       const remaining = Math.ceil((deadline - Date.now()) / 1000);
       if (remaining <= 0) break;
-      const { body } = await this.#request<{ message: Message | null; timed_out: boolean }>(
-        "/messages/wait",
-        { ...params, timeout_seconds: String(Math.min(remaining, MAX_WAIT_REQUEST_SECONDS)) },
-        signal,
-      );
-      if (body.message) return body.message;
+      try {
+        const { body } = await this.#request<{ message: Message | null; timed_out: boolean }>(
+          "/messages/wait",
+          { ...params, timeout_seconds: String(Math.min(remaining, MAX_WAIT_REQUEST_SECONDS)) },
+          { signal, deadline },
+        );
+        if (body.message) return body.message;
+      } catch (err) {
+        if (!(err instanceof DeadlineReached)) throw err;
+        throttled = true;
+        break;
+      }
     }
+
+    const seconds = Math.round(timeoutMs / 1000);
     throw new UatEmailTimeoutError(
-      `No email matching ${describeFilters(filters)} arrived within ${Math.round(timeoutMs / 1000)}s. Check that the app actually sent it (email provider sandbox or allow-list) and that the address is right.`,
+      throttled
+        ? `Gave up waiting for an email matching ${describeFilters(filters)} after ${seconds}s: the API was rate limiting this token (429). Reduce parallel callers or use a token per CI job.`
+        : `No email matching ${describeFilters(filters)} arrived within ${seconds}s. Check that the app actually sent it (email provider sandbox or allow-list) and that the address is right.`,
       filters,
     );
   }

@@ -85,6 +85,54 @@ describe("UatEmail", () => {
     expect((await pending).slug).toBe("acme");
   });
 
+  it("times out on schedule when the API keeps returning 429", async () => {
+    vi.useFakeTimers();
+    const throttled = Array.from({ length: 50 }, () => ({
+      status: 429,
+      headers: { "Retry-After": "1" },
+      body: { error: { code: "rate_limited", message: "slow down" } },
+    }));
+    const { fn, calls } = fakeFetch(throttled);
+    const mail = new UatEmail({ token: "uat_x", fetch: fn });
+    const start = Date.now();
+
+    const outcome = mail.waitForMessage({ to: "x@acme.uat.email", timeoutMs: 5_000 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const err = await outcome;
+
+    expect(err).toBeInstanceOf(UatEmailTimeoutError);
+    expect((err as Error).message).toMatch(/rate limiting/);
+    expect(Date.now() - start).toBeLessThanOrEqual(5_000);
+    expect(calls.length).toBeLessThanOrEqual(5);
+  });
+
+  it("doesn't sleep past the deadline when Retry-After is longer than the time left", async () => {
+    vi.useFakeTimers();
+    const { fn, calls } = fakeFetch([{ status: 429, headers: { "Retry-After": "30" }, body: {} }]);
+    const mail = new UatEmail({ token: "uat_x", fetch: fn });
+    const start = Date.now();
+
+    await expect(mail.waitForMessage({ to: "x@acme.uat.email", timeoutMs: 5_000 })).rejects.toBeInstanceOf(
+      UatEmailTimeoutError,
+    );
+    expect(Date.now() - start).toBe(0);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("falls back to a default delay when Retry-After is missing or invalid", async () => {
+    vi.useFakeTimers();
+    const { fn, calls } = fakeFetch([
+      { status: 429, headers: { "Retry-After": "soon" }, body: {} },
+      { body: { workspace: { slug: "acme" } } },
+    ]);
+    const mail = new UatEmail({ token: "uat_x", fetch: fn });
+    const pending = mail.workspace();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await pending).slug).toBe("acme");
+  });
+
   it("keeps waiting across requests until a message arrives", async () => {
     const { fn, calls } = fakeFetch([
       { body: { message: null, timed_out: true } },
