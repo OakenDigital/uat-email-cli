@@ -1,0 +1,32 @@
+name: Publish to npm
+
+# Push a tag like v0.1.1 (matching package.json "version") to publish.
+# Uses npm trusted publishing (OIDC): configure it once on npmjs.com for this repo and workflow.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+      - run: pnpm install --frozen-lockfile
+      - name: Check tag matches package version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME doesn't match package.json version $version"; exit 1; }
+      # prepublishOnly runs typecheck, tests and build.
+      - run: npm publish --provenance --access public

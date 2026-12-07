@@ -1,0 +1,62 @@
+{
+  "name": "uat-email",
+  "version": "0.1.0",
+  "description": "Real inboxes for end-to-end tests and AI agents. `npx uat-email init` wires uat.email into your repo; the client reads sign-up emails, magic links and one-time codes in tests.",
+  "keywords": [
+    "e2e",
+    "email",
+    "testing",
+    "playwright",
+    "otp",
+    "magic-link",
+    "mcp",
+    "agents"
+  ],
+  "homepage": "https://www.uat.email",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OakenDigital/uat-email-cli.git"
+  },
+  "bugs": "https://github.com/OakenDigital/uat-email-cli/issues",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "uat-email": "./dist/esm/cli.js"
+  },
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@12.25.1",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "pnpm run typecheck && pnpm test && pnpm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.7"
+  }
+}
